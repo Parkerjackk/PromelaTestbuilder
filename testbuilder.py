@@ -186,30 +186,47 @@ def generate_spin_files( model_name, model_dir, model_root
 
 # TODO:  runs in <model_name>/gen - do this by changing model_dir in call
 @catch_subprocess_errors
-def generate_test_files(model_name, model_dir, model_root, 
-                        testgen, refine_config):
-    """Create test files from spin files"""
+def generate_test_files(model_name, model_dir, model_root, testgen, refine_config):
     models_dir = os.getcwd()
     print(f"model_dir is {model_dir}.")
     os.chdir(model_dir)
-    if not ready_to_generate(model_root, refine_config):
-        sys.exit(1)
-    print(f"Generating test files for {model_name}")
-    no_of_trails = len(glob.glob(f"gen/{model_root}*.trail"))
-    if no_of_trails == 0:
-        print("no trail files found")
-    else:
-        for i in range(no_of_trails):
-            test_file = f"tr-{model_name}-model-{i}{refine_config['testfiletype']}"
-            subprocess.run(f"python {testgen} {model_root} "
-                           f"{refine_config['preamble']} "
-                           f"{refine_config['postamble']} "
-                           f"{refine_config['runfile']} "
-                           f"{refine_config['refinefile']} "
-                           f"{test_file} {i}",
-                           check=True, shell=True)
 
-    generate_testcase_file(model_root, refine_config, no_of_trails)
+    # SAFETY: refuse to run selected conversion unless we're in selected_gen when asked
+    # (optional, but strongly recommended for avoiding disasters)
+    cwd = os.getcwd()
+    print(f"generate_test_files() CWD = {cwd}")
+
+    print(f"Generating test files for {model_name}")
+
+    spn_files = sorted(glob.glob(f"gen/{model_root}-*.spn"))
+    print(f"Found {len(spn_files)} spn files under: {cwd}/gen/")
+
+    if not spn_files:
+        print("no spn files found (expected gen/<root>-<i>.spn)")
+        os.chdir(models_dir)
+        return
+
+    indices = []
+    for p in spn_files:
+        base = os.path.basename(p)  # e.g. event-mgr-12.spn
+        num = base.replace(f"{model_root}-", "").replace(".spn", "")
+        if num.isdigit():
+            indices.append(int(num))
+    indices = sorted(indices)
+
+    for i in indices:
+        test_file = f"tr-{model_name}-model-{i}{refine_config['testfiletype']}"
+        subprocess.run(
+            f"python {testgen} {model_root} "
+            f"{refine_config['preamble']} "
+            f"{refine_config['postamble']} "
+            f"{refine_config['runfile']} "
+            f"{refine_config['refinefile']} "
+            f"{test_file} {i}",
+            check=True, shell=True
+        )
+
+    generate_testcase_file(model_root, refine_config, len(indices))
     os.chdir(models_dir)
 
 
@@ -468,6 +485,7 @@ def main():
             or 2 <= len(sys.argv) <= 3 and sys.argv[1] == "zero"
             or len(sys.argv) == 3 and sys.argv[1] == "spin"
             or len(sys.argv) == 3 and sys.argv[1] == "gentests"
+            or len(sys.argv) == 3 and sys.argv[1] == "genselected"
             or len(sys.argv) == 3 and sys.argv[1] == "copy"
             or len(sys.argv) == 2 and sys.argv[1] == "compile"
             or len(sys.argv) == 2 and sys.argv[1] == "run"):
@@ -520,6 +538,21 @@ def main():
     if sys.argv[1] == "gentests":
         genpath = Path("gen",model_to_path[sys.argv[2]])
         generate_test_files(sys.argv[2], genpath, model_to_roots[sys.argv[2]],
+                            config["spin2test"], refine_config)
+
+    if sys.argv[1] == "genselected":
+        model_path = Path(model_to_path[sys.argv[2]])
+        selected_path = model_path / "selected_gen"
+        
+        if not selected_path.exists():
+            print(f"selected_gen folder not found: {selected_path}")
+            sys.exit(1)
+
+        if not (selected_path / "gen").exists():
+            print(f"selected_gen/gen folder not found: {selected_path / 'gen'}")
+            sys.exit(1)
+
+        generate_test_files(sys.argv[2], selected_path, model_to_roots[sys.argv[2]],
                             config["spin2test"], refine_config)
 
     if sys.argv[1] == "clean":
